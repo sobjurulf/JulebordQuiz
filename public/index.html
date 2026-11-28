@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Quiz</title>
+  <title>Clevr Julebordquiz</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -84,15 +84,15 @@
 <body>
 <div class="card">
   <div id="setup">
-    <h1>☀️ Clevr sin sommerquiz</h1>
+    <h1>🎄 Clevr sin julebordquiz</h1>
     <h2>Skriv inn lagnavn for å starte</h2>
     <input type="text" id="teamInput" placeholder="Lagnavn..." maxlength="30">
     <button onclick="joinQuiz()">Bli med!</button>
   </div>
 
   <div id="game">
-    <h1>☀️ Clevr sin sommerquiz</h1>
-    <div class="round-badge" id="roundBadge">Runde 1</div>
+    <h1>🎅 Clevr sin julebordquiz</h1>
+    <div class="round-badge" id="roundBadge">Testrunde</div>
     <h2 id="teamDisplay"></h2>
     <p style="margin-bottom:16px; color:#aaa;">Skriv inn kombinasjonen din (9 siffer):</p>
     <input type="text" inputmode="numeric" autocomplete="off" id="answerInput" placeholder="F.eks. 123456789" maxlength="9" oninput="resetFeedback()">
@@ -104,12 +104,12 @@
 </div>
 
 <script>
-  const STORAGE_KEY = 'kontorquiz_team';
+  const STORAGE_KEY = 'julebordquiz_team';
   let ws;
   let teamName = '';
-  let currentRound = 1;
+  let currentRound = 'Test';
   let submitted = {};
-  let pendingSubmit = null;   // svar som venter på at tilkoblingen er oppe
+  let pendingSubmit = null;
   let reconnectTimer = null;
   let reconnectDelay = 1000;
   let resultTimeout = null;
@@ -122,7 +122,7 @@
 
   function startGame(name) {
     teamName = name;
-    localStorage.setItem(STORAGE_KEY, teamName); // Husk lagnavnet om mobilen låses/siden lastes på nytt
+    localStorage.setItem(STORAGE_KEY, teamName);
     document.getElementById('setup').style.display = 'none';
     document.getElementById('game').style.display = 'block';
     document.getElementById('teamDisplay').textContent = `Lag: ${teamName}`;
@@ -143,21 +143,23 @@
 
   function connect() {
     clearTimeout(reconnectTimer);
+
     if (ws) {
-      // Fjern handlere fra gammel tilkobling så den ikke trigger ny reconnect
       ws.onclose = ws.onmessage = ws.onopen = ws.onerror = null;
       try { ws.close(); } catch (e) {}
     }
 
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = location.host; // Tar med port automatisk hvis du kjører lokalt
+    const host = location.host;
     ws = new WebSocket(`${protocol}//${host}`);
+
     const sock = ws;
 
     sock.onopen = () => {
       reconnectDelay = 1000;
       setConn(true);
       sock.send(JSON.stringify({ type: 'register_team', teamName }));
+
       if (pendingSubmit) {
         sock.send(JSON.stringify(pendingSubmit));
         pendingSubmit = null;
@@ -180,6 +182,7 @@
       if (msg.type === 'result') {
         clearTimeout(resultTimeout);
         const round = msg.round !== undefined ? msg.round : currentRound;
+
         if (msg.correct) submitted[round] = true;
         if (round == currentRound) showFeedback(msg.correct, msg.answer);
       }
@@ -193,61 +196,55 @@
     };
   }
 
-  // Når mobilen låses opp / fanen blir synlig igjen er tilkoblingen ofte død uten at
-  // nettleseren har merket det. Koble alltid til på nytt – serveren sender oss runden og
-  // hvilke runder vi har løst, så ingenting går tapt.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && teamName) connect();
   });
-  window.addEventListener('online', () => { if (teamName) connect(); });
 
-  // Hent lagret lagnavn automatisk
+  window.addEventListener('online', () => {
+    if (teamName) connect();
+  });
+
   const savedTeam = localStorage.getItem(STORAGE_KEY);
   if (savedTeam) startGame(savedTeam);
 
-  // Enkel oversikt over hva rundene faktisk heter
-const roundNames = {
-  'Test': 'Testrunde (Ingen poeng)',
-  '1': 'Runde 1: Ranger fra kortest levealder til lengst levealder',
-  '2': 'Runde 2: Ranger disse hendelsene fra eldst til nyest',
-  '3': 'Runde 3: Ranger fra yngst til eldst',
-  '4': 'Runde 4: Ranger fra billigst til dyrest'
-};
+  const roundNames = {
+    'Test': '🎅 Testrunde: Ranger fra størst til minst',
+    '1': '🎬 Runde 1: Når kom filmen/serien ut?',
+    '2': '📅 Runde 2: Når på året skjer det?'
+  };
 
-function updateRound(changed = true) {
-  // Hent det fine navnet fra listen over, eller bruk rundenummeret direkte som fallback
-  const roundText = roundNames[currentRound] || `Runde ${currentRound}`;
-  document.getElementById('roundBadge').textContent = roundText;
+  function updateRound(changed = true) {
+    const roundText = roundNames[currentRound] || `Runde ${currentRound}`;
+    document.getElementById('roundBadge').textContent = roundText;
 
-  // Ved gjenoppkobling (samme runde) beholder vi det brukeren har skrevet
-  if (changed) {
-    document.getElementById('answerInput').value = '';
-    document.getElementById('feedback').className = 'feedback';
+    if (changed) {
+      document.getElementById('answerInput').value = '';
+      document.getElementById('feedback').className = 'feedback';
+    }
+
+    document.getElementById('submitBtn').disabled = !!submitted[currentRound];
+
+    if (submitted[currentRound]) {
+      document.getElementById('feedback').className = 'feedback correct';
+      document.getElementById('feedback').textContent = '✅ Du har allerede svart riktig i denne runden.';
+    }
   }
-  document.getElementById('submitBtn').disabled = !!submitted[currentRound];
-  
-  if (submitted[currentRound]) {
-    document.getElementById('feedback').className = 'feedback correct';
-    document.getElementById('feedback').textContent = '✅ Du har allerede svart riktig i denne runden.';
-  }
-}
 
   function submitAnswer() {
     const answer = document.getElementById('answerInput').value.trim();
     if (answer.length !== 9) return alert('Kombinasjonen må være 9 siffer!');
     if (submitted[currentRound]) return;
+
     const payload = { type: 'submit', round: currentRound, answer };
     document.getElementById('submitBtn').disabled = true;
 
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(payload));
     } else {
-      // Ikke mist svaret – send det så snart vi er tilkoblet igjen
       pendingSubmit = payload;
       connect();
     }
 
-    // Hvis vi ikke får svar innen 8 sek: la brukeren prøve igjen
     clearTimeout(resultTimeout);
     resultTimeout = setTimeout(() => {
       if (!submitted[currentRound]) {
@@ -262,6 +259,7 @@ function updateRound(changed = true) {
 
   function showFeedback(correct, answer) {
     const fb = document.getElementById('feedback');
+
     if (correct) {
       fb.className = 'feedback correct';
       fb.textContent = `✅ Riktig! Kombinasjonen ${answer} stemmer.`;
