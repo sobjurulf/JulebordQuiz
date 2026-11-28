@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Quiz</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: sans-serif;
+      background: #1a1a2e;
+      color: #eee;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .card {
+      background: #16213e;
+      border-radius: 16px;
+      padding: 40px;
+      width: 100%;
+      max-width: 480px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+      text-align: center;
+    }
+    h1 { font-size: 2rem; margin-bottom: 8px; color: #e94560; }
+    h2 { font-size: 1.2rem; margin-bottom: 24px; color: #aaa; font-weight: normal; }
+    input {
+      width: 100%;
+      padding: 14px;
+      font-size: 1.2rem;
+      border-radius: 8px;
+      border: 2px solid #0f3460;
+      background: #0f3460;
+      color: #fff;
+      text-align: center;
+      letter-spacing: 4px;
+      margin-bottom: 16px;
+      outline: none;
+    }
+    input:focus { border-color: #e94560; }
+    button {
+      width: 100%;
+      padding: 14px;
+      font-size: 1.1rem;
+      border-radius: 8px;
+      border: none;
+      background: #e94560;
+      color: #fff;
+      cursor: pointer;
+      font-weight: bold;
+      transition: background 0.2s;
+    }
+    button:hover { background: #c73652; }
+    button:disabled { background: #555; cursor: default; }
+    .feedback {
+      margin-top: 20px;
+      padding: 16px;
+      border-radius: 8px;
+      font-size: 1.1rem;
+      font-weight: bold;
+      display: none;
+    }
+    .feedback.correct { background: #1a4731; color: #4ade80; display: block; }
+    .feedback.wrong { background: #4a1a1a; color: #f87171; display: block; }
+    .round-badge {
+      display: inline-block;
+      background: #e94560;
+      color: #fff;
+      border-radius: 20px;
+      padding: 4px 16px;
+      font-size: 0.9rem;
+      margin-bottom: 20px;
+    }
+    .conn { margin-top: 20px; font-size: 0.85rem; color: #888; }
+    .conn.offline { color: #f87171; }
+    .switch-team { display: inline-block; margin-top: 8px; font-size: 0.8rem; color: #666; }
+    #setup { display: block; }
+    #game { display: none; }
+  </style>
+</head>
+<body>
+<div class="card">
+  <div id="setup">
+    <h1>☀️ Clevr sin sommerquiz</h1>
+    <h2>Skriv inn lagnavn for å starte</h2>
+    <input type="text" id="teamInput" placeholder="Lagnavn..." maxlength="30">
+    <button onclick="joinQuiz()">Bli med!</button>
+  </div>
+
+  <div id="game">
+    <h1>☀️ Clevr sin sommerquiz</h1>
+    <div class="round-badge" id="roundBadge">Runde 1</div>
+    <h2 id="teamDisplay"></h2>
+    <p style="margin-bottom:16px; color:#aaa;">Skriv inn kombinasjonen din (9 siffer):</p>
+    <input type="text" inputmode="numeric" autocomplete="off" id="answerInput" placeholder="F.eks. 123456789" maxlength="9" oninput="resetFeedback()">
+    <button id="submitBtn" onclick="submitAnswer()">Send inn svar</button>
+    <div class="feedback" id="feedback"></div>
+    <p class="conn" id="connStatus">Kobler til...</p>
+    <a href="#" class="switch-team" onclick="switchTeam(); return false;">Bytt lag</a>
+  </div>
+</div>
+
+<script>
+  const STORAGE_KEY = 'kontorquiz_team';
+  let ws;
+  let teamName = '';
+  let currentRound = 1;
+  let submitted = {};
+  let pendingSubmit = null;   // svar som venter på at tilkoblingen er oppe
+  let reconnectTimer = null;
+  let reconnectDelay = 1000;
+  let resultTimeout = null;
+
+  function joinQuiz() {
+    const input = document.getElementById('teamInput').value.trim();
+    if (!input) return alert('Skriv inn et lagnavn!');
+    startGame(input);
+  }
+
+  function startGame(name) {
+    teamName = name;
+    localStorage.setItem(STORAGE_KEY, teamName); // Husk lagnavnet om mobilen låses/siden lastes på nytt
+    document.getElementById('setup').style.display = 'none';
+    document.getElementById('game').style.display = 'block';
+    document.getElementById('teamDisplay').textContent = `Lag: ${teamName}`;
+    connect();
+  }
+
+  function switchTeam() {
+    if (!confirm('Vil du bytte lag?')) return;
+    localStorage.removeItem(STORAGE_KEY);
+    location.reload();
+  }
+
+  function setConn(online) {
+    const el = document.getElementById('connStatus');
+    el.textContent = online ? '🟢 Tilkoblet' : '🔴 Frakoblet – kobler til igjen...';
+    el.className = online ? 'conn' : 'conn offline';
+  }
+
+  function connect() {
+    clearTimeout(reconnectTimer);
+    if (ws) {
+      // Fjern handlere fra gammel tilkobling så den ikke trigger ny reconnect
+      ws.onclose = ws.onmessage = ws.onopen = ws.onerror = null;
+      try { ws.close(); } catch (e) {}
+    }
+
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const host = location.host; // Tar med port automatisk hvis du kjører lokalt
+    ws = new WebSocket(`${protocol}//${host}`);
+    const sock = ws;
+
+    sock.onopen = () => {
+      reconnectDelay = 1000;
+      setConn(true);
+      sock.send(JSON.stringify({ type: 'register_team', teamName }));
+      if (pendingSubmit) {
+        sock.send(JSON.stringify(pendingSubmit));
+        pendingSubmit = null;
+      }
+    };
+
+    sock.onmessage = (e) => {
+      const msg = JSON.parse(e.data);
+
+      if (msg.type === 'registered') {
+        (msg.solved || []).forEach(r => { submitted[r] = true; });
+      }
+
+      if (msg.type === 'round') {
+        const changed = msg.round != currentRound;
+        currentRound = msg.round;
+        updateRound(changed);
+      }
+
+      if (msg.type === 'result') {
+        clearTimeout(resultTimeout);
+        const round = msg.round !== undefined ? msg.round : currentRound;
+        if (msg.correct) submitted[round] = true;
+        if (round == currentRound) showFeedback(msg.correct, msg.answer);
+      }
+    };
+
+    sock.onclose = () => {
+      if (sock !== ws) return;
+      setConn(false);
+      reconnectTimer = setTimeout(connect, reconnectDelay);
+      reconnectDelay = Math.min(reconnectDelay * 2, 10000);
+    };
+  }
+
+  // Når mobilen låses opp / fanen blir synlig igjen er tilkoblingen ofte død uten at
+  // nettleseren har merket det. Koble alltid til på nytt – serveren sender oss runden og
+  // hvilke runder vi har løst, så ingenting går tapt.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && teamName) connect();
+  });
+  window.addEventListener('online', () => { if (teamName) connect(); });
+
+  // Hent lagret lagnavn automatisk
+  const savedTeam = localStorage.getItem(STORAGE_KEY);
+  if (savedTeam) startGame(savedTeam);
+
+  // Enkel oversikt over hva rundene faktisk heter
+const roundNames = {
+  'Test': 'Testrunde (Ingen poeng)',
+  '1': 'Runde 1: Ranger fra kortest levealder til lengst levealder',
+  '2': 'Runde 2: Ranger disse hendelsene fra eldst til nyest',
+  '3': 'Runde 3: Ranger fra yngst til eldst',
+  '4': 'Runde 4: Ranger fra billigst til dyrest'
+};
+
+function updateRound(changed = true) {
+  // Hent det fine navnet fra listen over, eller bruk rundenummeret direkte som fallback
+  const roundText = roundNames[currentRound] || `Runde ${currentRound}`;
+  document.getElementById('roundBadge').textContent = roundText;
+
+  // Ved gjenoppkobling (samme runde) beholder vi det brukeren har skrevet
+  if (changed) {
+    document.getElementById('answerInput').value = '';
+    document.getElementById('feedback').className = 'feedback';
+  }
+  document.getElementById('submitBtn').disabled = !!submitted[currentRound];
+  
+  if (submitted[currentRound]) {
+    document.getElementById('feedback').className = 'feedback correct';
+    document.getElementById('feedback').textContent = '✅ Du har allerede svart riktig i denne runden.';
+  }
+}
+
+  function submitAnswer() {
+    const answer = document.getElementById('answerInput').value.trim();
+    if (answer.length !== 9) return alert('Kombinasjonen må være 9 siffer!');
+    if (submitted[currentRound]) return;
+    const payload = { type: 'submit', round: currentRound, answer };
+    document.getElementById('submitBtn').disabled = true;
+
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    } else {
+      // Ikke mist svaret – send det så snart vi er tilkoblet igjen
+      pendingSubmit = payload;
+      connect();
+    }
+
+    // Hvis vi ikke får svar innen 8 sek: la brukeren prøve igjen
+    clearTimeout(resultTimeout);
+    resultTimeout = setTimeout(() => {
+      if (!submitted[currentRound]) {
+        document.getElementById('submitBtn').disabled = false;
+        const fb = document.getElementById('feedback');
+        fb.className = 'feedback wrong';
+        fb.textContent = '⚠️ Fikk ikke svar fra serveren. Prøv å sende igjen.';
+        connect();
+      }
+    }, 8000);
+  }
+
+  function showFeedback(correct, answer) {
+    const fb = document.getElementById('feedback');
+    if (correct) {
+      fb.className = 'feedback correct';
+      fb.textContent = `✅ Riktig! Kombinasjonen ${answer} stemmer.`;
+    } else {
+      fb.className = 'feedback wrong';
+      fb.textContent = `❌ Feil! ${answer} er ikke riktig. Prøv igjen!`;
+      document.getElementById('submitBtn').disabled = false;
+    }
+  }
+
+  function resetFeedback() {
+    if (!submitted[currentRound]) {
+      document.getElementById('feedback').className = 'feedback';
+    }
+  }
+</script>
+</body>
+</html>
