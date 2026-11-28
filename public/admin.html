@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+  <meta charset="UTF-8">
+  <title>Admin – Clevr Sommerquiz</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: sans-serif; background: #f0f4f8; color: #222; }
+    header {
+      background: #1a1a2e;
+      color: #fff;
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    header h1 { font-size: 1.4rem; color: #e94560; }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      background: #16213e;
+      padding: 0 24px;
+    }
+    .tab {
+      padding: 12px 20px;
+      cursor: pointer;
+      color: #aaa;
+      border-bottom: 3px solid transparent;
+      font-weight: bold;
+      transition: all 0.2s;
+    }
+    .tab.active { color: #fff; border-bottom-color: #e94560; }
+    .tab:hover { color: #fff; }
+    .content { padding: 24px; max-width: 900px; margin: 0 auto; }
+    .round-panel { display: none; }
+    .round-panel.active { display: block; }
+    .answer-box {
+      background: #fff;
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .answer-box label { font-weight: bold; min-width: 80px; }
+    .answer-box input {
+      padding: 10px;
+      border-radius: 8px;
+      border: 2px solid #ddd;
+      font-size: 1.1rem;
+      letter-spacing: 3px;
+      flex: 1;
+      min-width: 160px;
+    }
+    .answer-box button {
+      padding: 10px 20px;
+      background: #e94560;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: bold;
+    }
+    .answer-box button:hover { background: #c73652; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: #fff;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+    }
+    th {
+      background: #1a1a2e;
+      color: #fff;
+      padding: 12px 16px;
+      text-align: left;
+    }
+    td { padding: 12px 16px; border-bottom: 1px solid #f0f0f0; }
+    tr:last-child td { border-bottom: none; }
+    .badge {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 12px;
+      font-size: 0.85rem;
+      font-weight: bold;
+    }
+    .badge.correct { background: #dcfce7; color: #16a34a; }
+    .badge.wrong { background: #fee2e2; color: #dc2626; }
+    .empty { color: #aaa; padding: 20px; text-align: center; }
+    .status-bar {
+      background: #fff;
+      border-radius: 12px;
+      padding: 16px 20px;
+      margin-bottom: 20px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+      display: flex;
+      gap: 24px;
+      align-items: center;
+    }
+    .stat { text-align: center; }
+    .stat .num { font-size: 1.8rem; font-weight: bold; color: #e94560; }
+    .stat .label { font-size: 0.85rem; color: #888; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🎯 Clevr Sommerquiz Admin</h1>
+  <span style="color:#aaa; font-size:0.9rem;" id="connStatus">Kobler til...</span>
+</header>
+
+<div class="tabs">
+  <div class="tab active" onclick="switchTab('Test')" id="tabTest">Testrunde</div>
+  <div class="tab" onclick="switchTab(1)" id="tab1">Runde 1</div>
+  <div class="tab" onclick="switchTab(2)" id="tab2">Runde 2</div>
+  <div class="tab" onclick="switchTab(3)" id="tab3">Runde 3</div>
+  <div class="tab" onclick="switchTab(4)" id="tab4">Runde 4</div>
+  <div class="tab" onclick="switchTab('Resultat')" id="tabResultat" style="color: #e94560;">🏆 Resultater</div>
+</div>
+
+<div class="content">
+  <div id="panelTest" class="round-panel active"></div>
+  <div id="panel1" class="round-panel"></div>
+  <div id="panel2" class="round-panel"></div>
+  <div id="panel3" class="round-panel"></div>
+  <div id="panel4" class="round-panel"></div>
+  <div id="panelResultat" class="round-panel"></div>
+</div>
+
+<script>
+  let ws;
+let state = {
+    answers: { 'Test': '123456789', 1: '593712864', 2: '387256914', 3: '938571462', 4: '716349825' },
+    submissions: { 'Test': [], 1: [], 2: [], 3: [], 4: [] },
+    currentRound: 'Test'
+  };
+
+  const allRounds = ['Test', 1, 2, 3, 4, 'Resultat'];
+  const roundTitles = {
+    'Test': 'Testrunde (Sjekk at alle kan svare – gir ingen poeng)',
+    1: 'Runde 1: Ranger fra kortest levealder til lengst levealder',
+    2: 'Runde 2: Ranger disse hendelsene fra eldst til nyest',
+    3: 'Runde 3: Ranger fra yngst til eldst',
+    4: 'Runde 4: Ranger fra billigst til dyrest'
+  };
+
+  function connect() {
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const host = location.host;
+
+    ws = new WebSocket(`${protocol}//${host}`);
+
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ type: 'register_admin' }));
+      document.getElementById('connStatus').textContent = '🟢 Tilkoblet';
+    };
+
+    ws.onclose = () => {
+      document.getElementById('connStatus').textContent = '🔴 Frakoblet – prøver igjen om 3 sek...';
+      setTimeout(connect, 3000);
+    };
+
+    ws.onmessage = (e) => {
+      const msg = JSON.parse(e.data);
+
+      if (msg.type === 'init') {
+        state.answers = msg.answers;
+        state.submissions = msg.submissions;
+        state.currentRound = msg.currentRound;
+        renderAll();
+      }
+
+      if (msg.type === 'new_submission') {
+        state.submissions[msg.round].push(msg.entry);
+        renderPanel(msg.round);
+      }
+
+      if (msg.type === 'answers_updated') {
+        state.answers = msg.answers;
+        renderAll();
+      }
+
+      if (msg.type === 'round_changed') {
+        state.currentRound = msg.round;
+        renderAll();
+      }
+    };
+  }
+
+  function switchTab(round) {
+    allRounds.forEach(r => {
+      document.getElementById(`tab${r}`).classList.toggle('active', r === round);
+      document.getElementById(`panel${r}`).classList.toggle('active', r === round);
+    });
+    
+    if (round === 'Resultat') {
+      fetchScoreboard();
+    } else if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'set_round', round }));
+    }
+  }
+
+  function updateAnswer(round) {
+    const val = document.getElementById(`fasit${round}`).value.trim();
+    if (val.length !== 9) return alert('Fasiten må være nøyaktig 9 tegn!');
+    ws.send(JSON.stringify({ type: 'update_answer', round, answer: val }));
+    alert(`Fasit for runde ${round} oppdatert til: ${val}`);
+  }
+
+  function renderPanel(round) {
+    if (round === 'Resultat') return;
+
+    const subs = state.submissions[round] || [];
+    const fasit = state.answers[round] || '';
+    const isActive = state.currentRound == round;
+    const correct = subs.filter(s => s.correct);
+    const wrong = subs.filter(s => !s.correct);
+
+    let rows = '';
+    if (subs.length === 0) {
+      rows = `<tr><td colspan="4" class="empty">Ingen svar ennå</td></tr>`;
+    } else {
+      subs.forEach((s) => {
+        const pos = correct.indexOf(s) + 1;
+        rows += `
+          <tr>
+            <td><strong>${s.team}</strong></td>
+            <td style="letter-spacing:2px">${s.answer}</td>
+            <td><span class="badge ${s.correct ? 'correct' : 'wrong'}">${s.correct ? `✅ Riktig (#${pos})` : '❌ Feil'}</span></td>
+            <td style="color:#888">${s.time}</td>
+          </tr>`;
+      });
+    }
+
+    const displayTitle = roundTitles[round] || `Runde ${round}`;
+
+    document.getElementById(`panel${round}`).innerHTML = `
+      <div style="margin-bottom: 15px; font-size: 1.2rem; font-weight: bold; color: #1a1a2e;">${displayTitle}</div>
+      <div class="answer-box">
+        <label>Fasit:</label>
+        <input type="text" id="fasit${round}" value="${fasit}" maxlength="9">
+        <button onclick="updateAnswer('${round}')">Lagre fasit</button>
+        ${isActive ? '<span style="color:#16a34a; font-weight:bold;">● Aktiv runde</span>' : ''}
+      </div>
+      <div class="status-bar">
+        <div class="stat"><div class="num">${subs.length}</div><div class="label">Totalt innsendt</div></div>
+        <div class="stat"><div class="num">${correct.length}</div><div class="label">Riktige svar</div></div>
+        <div class="stat"><div class="num">${wrong.length}</div><div class="label">Feil svar</div></div>
+      </div>
+      <table>
+        <thead><tr><th>Lag</th><th>Svar</th><th>Resultat</th><th>Tid</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    `;
+  }
+
+  function renderAll() {
+    allRounds.forEach(r => {
+      if (r !== 'Resultat') renderPanel(r);
+    });
+  }
+
+  function fetchScoreboard() {
+    fetch('/api/scoreboard')
+      .then(res => res.json())
+      .then(data => {
+        let rows = '';
+        
+        if (data.length === 0) {
+          rows = `<tr><td colspan="7" class="empty">Ingen lag har registrert seg ennå.</td></tr>`;
+        } else {
+          data.forEach((teamData, index) => {
+            const placement = index + 1;
+            
+            let medal = `${placement}.`;
+            if (placement === 1) medal = '🥇 1.';
+            if (placement === 2) medal = '🥈 2.';
+            if (placement === 3) medal = '🥉 3.';
+
+            rows += `
+              <tr>
+                <td><strong>${medal}</strong></td>
+                <td><strong>${teamData.team}</strong></td>
+                <td style="text-align:center; color:#888;">${teamData.rounds[1]} p</td>
+                <td style="text-align:center; color:#888;">${teamData.rounds[2]} p</td>
+                <td style="text-align:center; color:#888;">${teamData.rounds[3]} p</td>
+                <td style="text-align:center; color:#888;">${teamData.rounds[4]} p</td>
+                <td style="text-align:center; font-weight:bold; color:#e94560; background:#fdf2f4;">${teamData.total} p</td>
+              </tr>
+            `;
+          });
+        }
+
+        document.getElementById('panelResultat').innerHTML = `
+          <div style="background:#fff; border-radius:12px; padding:20px; margin-bottom:20px; box-shadow:0 2px 8px rgba(0,0,0,0.08);">
+            <h2 style="color:#1a1a2e; margin-bottom:10px;">Endelig poengtavle – Clevr Sommerquiz</h2>
+            <p style="color:#666; font-size:0.9rem;">Testrunden er holdt utenfor poengboka. Konkurranserundene gir 10p til nr. 1, 9p til nr. 2, 8p til nr. 3, 7p til nr. 4, 6p til nr. 5, og 5p til resten som svarer riktig.</p>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Plassering</th>
+                <th>Lagnavn</th>
+                <th style="text-align:center;">R1</th>
+                <th style="text-align:center;">R2</th>
+                <th style="text-align:center;">R3</th>
+                <th style="text-align:center;">R4</th>
+                <th style="text-align:center; background:#1a1a2e; color:#fff;">Totalscore</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        `;
+      })
+      .catch(err => {
+        console.error('Kunne ikke hente poengtavle:', err);
+        document.getElementById('panelResultat').innerHTML = '<div class="empty">Feil ved henting av poeng.</div>';
+      });
+  }
+
+  connect();
+</script>
+</body>
+</html>
